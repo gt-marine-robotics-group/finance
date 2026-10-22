@@ -301,6 +301,9 @@ def verify_digikey_cart_with_retry(driver, items, folder):
         diagnostic = save_page_screenshot(driver, folder / "cart_diagnostics" / "digikey_verification.png", full_page=False)
         print(f"\nCould not automatically verify the DigiKey quote: {reason}\nDiagnostic: {diagnostic}\n"
               "Chrome is still open. Correct the cart or wait for it to load, then retry.")
+        if mismatch:
+            print("Pressing Enter only reads the cart again; it does not replace its contents. "
+                  "Correct the products/quantities in Chrome before retrying.")
         prompt = ("Enter to retry reading the cart (or 'cancel'): " if mismatch else
                   "Enter to retry reading the cart, 'manual' to enter its quote yourself, or 'cancel': ")
         while True:

@@ -1068,23 +1068,43 @@ def test_real_dom_routes_custom_questions_without_touching_description(monkeypat
         add_amazon_item_to_cart(driver, button, "Part", tmp_path)
         assert driver.find_element(By.ID, "nav-cart-count").text == "5"
         assert not driver.find_element(By.ID, "coverage").is_displayed()
-        # DigiKey's quantity change and native add are checked against a visible
-        # cart counter. This local fixture does not pass a live bot challenge.
-        from mrg_finance import digikey_cart
-        html = '''<a href="https://www.digikey.com/ordering/shoppingcart" id="count">Your Item(s) 0</a>
+        # Confirm the native DigiKey cart even when a successful add has no
+        # badge update or toast. This fixture never contacts the live vendor.
+        from mrg_finance import digikey_cart, digikey_quote
+        product_html = '''<a href="https://www.digikey.com/ordering/shoppingcart" id="count">Your Item(s) 0</a>
             <div id="buybox"><input type="text" inputmode="numeric" value="1" max="150" id="quantity">
             <button id="add" onclick="this.dataset.clicks=String(Number(this.dataset.clicks||0)+1);
+            if (document.body.dataset.notifications==='yes') {
             document.getElementById('count').textContent='Your Item(s) '+document.getElementById('quantity').value;
-            document.getElementById('status').textContent='Added to your cart'">Add to Cart</button>
+            document.getElementById('status').textContent='Added to your cart'; }">Add to Cart</button>
             <div role="status" id="status"></div></div>
             <div class="related-products"><input type="number" value="1"><input type="number" value="1"></div>'''
-        monkeypatch.setattr(digikey_cart, "navigate_for_evidence", lambda d, u: d.get("data:text/html," + quote(html)))
+        cart_html = '''<table id="cartDetails"><tbody><tr class="detailRow">
+            <td class="detailRow_productDetails"><a href="https://www.digikey.com/en/products/detail/raspberry-pi/SC0194-9/10258781">Raspberry Pi</a></td>
+            <td class="detailRow_qtyInput"><input value="5"></td>
+            <td class="cart-unitPrice">100.00000</td><td class="cart-extendedPrice">$500.00</td>
+            </tr></tbody></table><div><h2>Cart Summary</h2>
+            <p>Subtotal</p><p>$500.00</p><p>Shipping</p><p>$8.49</p><p>Total</p><p>$508.49</p></div>'''
+        visits = []
+        def navigate_digikey(d, url):
+            if url == digikey_cart.CART_URL:
+                assert d.find_element(By.ID, "quantity").get_attribute("value") == "5"
+                assert d.find_element(By.ID, "add").get_attribute("data-clicks") == "1"
+                visits.append(url)
+                d.get("data:text/html," + quote(cart_html))
+            else:
+                d.get("data:text/html," + quote(product_html))
+                d.execute_script("document.body.dataset.notifications=arguments[0]", notifications)
+        def no_manual_recovery(prompt):
+            raise AssertionError(f"A successful cart addition should not prompt: {prompt}")
+        monkeypatch.setattr("builtins.input", no_manual_recovery)
+        monkeypatch.setattr(digikey_cart, "navigate_for_evidence", navigate_digikey)
         monkeypatch.setattr(digikey_cart.price_scraper, "dismiss_popups_and_interstitials", lambda d: None)
-        digikey_cart.add_digikey_item(driver, {"item_name": "Raspberry Pi", "quantity": 5,
-            "link": "https://www.digikey.com/en/products/detail/raspberry-pi/SC0194-9/10258781"}, tmp_path)
-        assert driver.find_element(By.ID, "quantity").get_attribute("value") == "5"
-        assert driver.find_element(By.ID, "add").get_attribute("data-clicks") == "1"
-        assert driver.find_element(By.ID, "count").text == "Your Item(s) 5"
+        for notifications in ("yes", "no"):
+            digikey_cart.add_digikey_item(driver, {"item_name": "Raspberry Pi", "quantity": 5,
+                "link": "https://www.digikey.com/en/products/detail/raspberry-pi/SC0194-9/10258781"}, tmp_path)
+            assert digikey_quote.read_cart(driver)["items"][0]["quantity"] == 5
+        assert len(visits) == 2
         # Native quantity selection must be committed and blurred before the
         # buy-box click. A value that stays at 1 would add the wrong quantity.
         from mrg_finance import price_scraper

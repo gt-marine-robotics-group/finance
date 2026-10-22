@@ -240,6 +240,10 @@ def main():
         print(f"No order found for '{selected_order_id}'")
         exit(0)
 
+    if "--fresh" in sys.argv or "-f" in sys.argv:
+        from mrg_finance.evidence_sync import download_evidence_folder
+        download_evidence_folder(Path("screenshots", selected_order_id))
+
     bill_title = selected_order_id
     vendor_name = ""
     for row in order_rows:

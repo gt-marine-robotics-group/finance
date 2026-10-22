@@ -101,7 +101,7 @@ def download_xlsx_via_graph_api(target_path):
     return False
 
 
-def fresh_sync():
+def fresh_sync(*, download_screenshots=True):
     """Download latest xlsx + screenshots from SharePoint."""
     print("Syncing from SharePoint...")
     xlsx_path = get_xlsx_path()
@@ -121,6 +121,10 @@ def fresh_sync():
             print("  ✅ xlsx synced via Microsoft Graph API!")
         else:
             print("  ⚠️ Could not sync xlsx file")
+
+    if not download_screenshots:
+        print("  Saved evidence will sync after you select the order or bill.\n")
+        return
 
     r2 = subprocess.run(
         ["rclone", "copy", "--ignore-checksum", "--ignore-size", "--update",
@@ -218,7 +222,7 @@ def cmd_bill_request(args):
     if getattr(args, "bill", None):
         cmd.extend(["--bill", args.bill])
     if getattr(args, "fresh", False):
-        cmd.append("--fresh")
+        cmd.append("--sync-evidence")  # Workbook was already refreshed by main().
     res = subprocess.run(cmd)
     sys.exit(res.returncode)
 
@@ -337,6 +341,10 @@ def cmd_purchase(args):
     if selected_oid not in orders:
         print(f"Order '{selected_oid}' not found")
         sys.exit(1)
+
+    if getattr(args, "fresh", False):
+        from mrg_finance.evidence_sync import download_evidence_folder
+        download_evidence_folder(os.path.join(SCREENSHOT_DIR, selected_oid))
 
     cart_source = getattr(args, "cart_source", None) or "automated"
     # The purchase script owns the summary and preparation confirmation.
@@ -606,7 +614,7 @@ Examples:
 
     # Fresh sync if requested
     if getattr(args, "fresh", False):
-        fresh_sync()
+        fresh_sync(download_screenshots=args.command not in ("purchase", "bill-request"))
 
     # Dispatch
     commands = {

@@ -9,7 +9,8 @@ import pytest
 from selenium.common.exceptions import ElementClickInterceptedException, TimeoutException
 from selenium.webdriver.common.by import By
 
-from mrg_finance import digikey_cart, purchase_cart, share_a_cart
+from mrg_finance import digikey_cart, digikey_quote, purchase_cart, share_a_cart
+from mrg_finance.digikey_quote import read_cart as read_native_cart
 from mrg_finance.screenshot_capture import BrowserChallenge, capture_evidence
 from mrg_finance.spreadsheet_utils import update_order_table_links
 from test_purchase_replacements import workbook
@@ -44,6 +45,8 @@ def setup_product(monkeypatch):
     monkeypatch.setattr(digikey_cart.price_scraper, "dismiss_popups_and_interstitials", MagicMock())
     monkeypatch.setattr(digikey_cart, "capture_evidence", MagicMock())
     monkeypatch.setattr(digikey_cart, "save_page_screenshot", lambda d, p, **kw: str(p))
+    monkeypatch.setattr(digikey_quote, "read_cart", lambda d: {
+        "items": [{"product_id": "10258781", "quantity": 5}]})
     return driver, quantity, button, attrs
 
 
@@ -65,6 +68,8 @@ def test_unconfirmed_digikey_add_keeps_browser_for_manual_recovery(monkeypatch, 
         button.click.side_effect = ElementClickInterceptedException()
     if reason == "quantity_reset":
         quantity.send_keys.side_effect = None
+    if reason == "no_confirmation":
+        monkeypatch.setattr(digikey_quote, "read_cart", MagicMock(side_effect=ValueError("No cart rows")))
     def finish(prompt):
         driver.quit.assert_not_called()
         assert "Finish adding" in prompt
@@ -73,6 +78,37 @@ def test_unconfirmed_digikey_add_keeps_browser_for_manual_recovery(monkeypatch, 
     monkeypatch.setattr("builtins.input", finish)
     digikey_cart.add_digikey_item(driver, ITEM, tmp_path)
     assert button.click.call_count == (0 if reason == "quantity_reset" else 1)
+
+
+def test_successful_add_without_badge_or_toast_checks_native_cart_without_manual_prompt(monkeypatch, tmp_path, capsys):
+    driver, quantity, button, attrs = setup_product(monkeypatch)
+    from test_digikey_quote import cart_driver
+    # The real cart parser must recognize a successful add even when the
+    # product page has no badge update or success toast.
+    native_cart = cart_driver()
+    monkeypatch.setattr(digikey_quote, "read_cart", lambda d: read_native_cart(native_cart))
+    monkeypatch.setattr(digikey_cart, "_cart_count", lambda d: 0)
+    prompt = MagicMock(side_effect=AssertionError("An added item needs no manual recovery"))
+    monkeypatch.setattr("builtins.input", prompt)
+    digikey_cart.add_digikey_item(driver, ITEM, tmp_path)
+    button.click.assert_called_once()
+    assert digikey_cart.navigate_for_evidence.call_args.args[1] == digikey_cart.CART_URL
+    assert "Confirmed 5 x Raspberry Pi" in capsys.readouterr().out
+    prompt.assert_not_called()
+
+
+@pytest.mark.parametrize("product,qty", [("10258781", 4), ("999", 5)])
+def test_success_badge_does_not_override_wrong_cart_row(monkeypatch, tmp_path, product, qty):
+    driver, quantity, button, attrs = setup_product(monkeypatch)
+    counts = iter([0, 5])
+    monkeypatch.setattr(digikey_cart, "_cart_count", lambda d: next(counts))
+    monkeypatch.setattr(digikey_quote, "read_cart", lambda d: {
+        "items": [{"product_id": product, "quantity": qty}]})
+    prompt = MagicMock(return_value="")
+    monkeypatch.setattr("builtins.input", prompt)
+    digikey_cart.add_digikey_item(driver, ITEM, tmp_path)
+    prompt.assert_called_once()
+    button.click.assert_called_once()
 
 
 def test_digikey_quantity_limit_stops_without_clicking(monkeypatch, tmp_path):
@@ -104,10 +140,85 @@ def test_existing_digikey_cart_is_not_duplicated(monkeypatch, tmp_path, empty):
     driver.find_element.return_value.text = "Your shopping cart is empty." if empty else "Your Cart: Raspberry Pi x5"
     monkeypatch.setattr(digikey_cart, "navigate_for_evidence", MagicMock())
     monkeypatch.setattr(digikey_cart, "capture_evidence", MagicMock())
+    monkeypatch.setattr(digikey_quote, "read_cart", lambda d: {
+        "items": [{"product_id": "10258781", "quantity": 5}]})
     add = MagicMock()
     monkeypatch.setattr(digikey_cart, "add_digikey_item", add)
     digikey_cart.prepare_digikey_items(driver, [ITEM], tmp_path)
     assert add.call_count == int(empty)
+
+
+def cart_preparation(monkeypatch, actual):
+    driver = MagicMock()
+    driver.find_element.return_value.text = "Your shopping cart contains items."
+    monkeypatch.setattr(digikey_cart, "navigate_for_evidence", MagicMock())
+    monkeypatch.setattr(digikey_cart, "capture_evidence", MagicMock())
+    monkeypatch.setattr(digikey_quote, "read_cart", MagicMock(return_value={"items": actual}))
+    add = MagicMock()
+    monkeypatch.setattr(digikey_cart, "add_digikey_item", add)
+    return driver, add
+
+
+def current_order():
+    return [{"item_name": name, "quantity": 2, "cost": 10,
+             "link": f"https://www.digikey.com/en/products/detail/vendor/part/{part}"}
+            for name, part in [("Heat sink", "26003711"), ("Carrier board", "6194918"), ("Wi-Fi", "20842464")]]
+
+
+def test_old_raspberry_pi_cart_pauses_then_adds_all_three_selected_products(monkeypatch, tmp_path, capsys):
+    driver, add = cart_preparation(monkeypatch, [{"product_id": "10258781", "quantity": 6}])
+    def new_cart(prompt):
+        assert "continue automatic preparation" in prompt
+        add.assert_not_called()
+        driver.quit.assert_not_called()
+        driver.find_element.return_value.text = "Your shopping cart is empty."
+        return ""
+    monkeypatch.setattr("builtins.input", new_cart)
+    items = current_order()
+    digikey_cart.prepare_digikey_items(driver, items, tmp_path)
+    assert [call.args[1] for call in add.call_args_list] == items
+    assert "6 x unrelated product 10258781" in capsys.readouterr().out
+
+
+def test_partial_matching_cart_adds_only_absent_products(monkeypatch, tmp_path):
+    driver, add = cart_preparation(monkeypatch, [{"product_id": "26003711", "quantity": 2}])
+    prompt = MagicMock(side_effect=AssertionError("A compatible cart needs no manual repair"))
+    monkeypatch.setattr("builtins.input", prompt)
+    items = current_order()
+    digikey_cart.prepare_digikey_items(driver, items, tmp_path)
+    assert [call.args[1] for call in add.call_args_list] == items[1:]
+    prompt.assert_not_called()
+
+
+def test_wrong_quantity_is_rechecked_without_adding_duplicates(monkeypatch, tmp_path):
+    driver, add = cart_preparation(monkeypatch, [])
+    monkeypatch.setattr(digikey_quote, "read_cart", MagicMock(side_effect=[
+        {"items": [{"product_id": "10258781", "quantity": 6}]},
+        {"items": [{"product_id": "10258781", "quantity": 5}]},
+    ]))
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    digikey_cart.prepare_digikey_items(driver, [ITEM], tmp_path)
+    add.assert_not_called()
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_conflicting_or_unreadable_cart_can_cancel_before_any_addition(monkeypatch, tmp_path, unreadable):
+    driver, add = cart_preparation(monkeypatch, [{"product_id": "10258781", "quantity": 6}])
+    if unreadable:
+        monkeypatch.setattr(digikey_quote, "read_cart", MagicMock(side_effect=ValueError("cart is still loading")))
+    monkeypatch.setattr("builtins.input", lambda _: "cancel")
+    with pytest.raises(ValueError, match="cancelled"):
+        digikey_cart.prepare_digikey_items(driver, current_order(), tmp_path)
+    add.assert_not_called()
+
+
+def test_duplicate_order_rows_add_one_product_at_combined_quantity(monkeypatch, tmp_path):
+    driver, add = cart_preparation(monkeypatch, [])
+    driver.find_element.return_value.text = "Your shopping cart is empty."
+    digikey_cart.prepare_digikey_items(driver, [ITEM.copy(), ITEM.copy()], tmp_path)
+    add.assert_called_once()
+    assert add.call_args.args[1]["quantity"] == 10
+    assert ITEM["quantity"] == 5
 
 
 @pytest.mark.parametrize("body", ["Performing security verification", ""])

@@ -331,15 +331,6 @@ def main():
         else:
             print(f"⚠️ rclone failed: {result.stderr.strip()}")
             print("Continuing with local copy...")
-        # Also sync screenshots
-        result2 = subprocess.run(
-            ["rclone", "copy", "--ignore-checksum", "--ignore-size", "--update",
-             "onedrive:OPS-1 Operations/FY27 Finances/screenshots",
-             SCREENSHOT_DIR],
-            capture_output=True, text=True, timeout=60
-        )
-        if result2.returncode == 0:
-            print("✅ Screenshots synced")
 
     import spreadsheet_utils
     if CSV_FILE.endswith(".xlsx"):
@@ -385,6 +376,11 @@ def main():
     _bill_num = require_engage_draft_number(_df_temp[_mask], BILL_NO)
     BILL_URL = f"https://gatech.campuslabs.com/engage/actionCenter/organization/MRG/budgeting/requests#/edit/{_bill_num}"
     print(f"\n  → Existing Engage draft #{_bill_num}: {BILL_URL}")
+
+    if "--fresh" in sys.argv or "-f" in sys.argv or "--sync-evidence" in sys.argv:
+        from mrg_finance.evidence_sync import download_evidence_folder
+        safe_bill = "".join(c if c.isalnum() or c in " -_" else "_" for c in BILL_NO)
+        download_evidence_folder(os.path.join(SCREENSHOT_DIR, safe_bill))
 
     if not USERNAME:
         USERNAME = input("Enter your GT username: ").strip()
