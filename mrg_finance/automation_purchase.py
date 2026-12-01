@@ -35,6 +35,7 @@ from mrg_finance.purchase_validation import money, require_matching_total
 from mrg_finance.engage_fields import fill_purchase_fields, read_requested_amount, run_engage_step, save_engage_diagnostic
 from mrg_finance.vendor_payee import lookup_vendor_payee, vendor_key
 from mrg_finance.screenshot_capture import save_page_screenshot
+from mrg_finance.automation_screenshots import sync_screenshots_to_sharepoint
 from mrg_finance.purchase_sources import (
     CartReplacement, OrderingLinkStore, edit_links_before_cart,
     offer_quote_replacements, purchase_source,
@@ -394,6 +395,16 @@ def main():
               f"CSV: {os.path.abspath(preview_csv)}\n"
               "Quoted prices and charges are saved. Funding line/section references will be completed after Engage lookup.\n"
               "Close the comparison workbook before continuing so those references can be updated.")
+        while True:
+            upload_answer = input("Upload this order's screenshots and reports to SharePoint? [Y/n]: ").strip().lower()
+            if upload_answer in ("", "y", "yes", "n", "no"):
+                upload_evidence = upload_answer not in ("n", "no")
+                break
+            print("Press Enter or type 'y' to upload, or 'n' to keep the files local.")
+        if upload_evidence:
+            sync_screenshots_to_sharepoint(order_shot_dir)
+        else:
+            print(f"SharePoint evidence upload skipped. Files remain saved locally: {os.path.abspath(order_shot_dir)}")
         print("Press Enter to open and fill Engage, or type 'n' to stop with the comparison workbook saved; "
               "final submission remains manual.")
         if not confirm_continue_to_engage():
@@ -625,6 +636,10 @@ def main():
             )
             report.save(excel_detail_path)
             report.close()
+            # Rechecks refresh cart evidence and the report now contains final
+            # funding references. Save this version to the same order folder.
+            if upload_evidence:
+                sync_screenshots_to_sharepoint(order_shot_dir)
             file_inputs = driver.find_elements(By.CSS_SELECTOR, 'input[type="file"]')
             if len(file_inputs) < 2:
                 raise RuntimeError("Two Engage attachment controls were not found; no files uploaded.")

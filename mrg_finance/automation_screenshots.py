@@ -292,7 +292,7 @@ def wait_for_page_ready(driver, timeout=15):
 
 
 def sync_screenshots_to_sharepoint(folder):
-    """Upload only the selected bill's evidence, preserving its folder in SharePoint."""
+    """Upload one selected bill/order's evidence, preserving its SharePoint folder."""
     import subprocess
     from pathlib import Path
     source = Path(folder).resolve()
@@ -300,6 +300,7 @@ def sync_screenshots_to_sharepoint(folder):
         print(f"Screenshot upload skipped: evidence folder not found: {source}")
         return
     destination = f"onedrive:OPS-1 Operations/FY27 Finances/screenshots/{source.name}"
+    print(f"Uploading saved evidence to {destination}...", flush=True)
     try:
         result = subprocess.run(
             ["rclone", "copy", "--ignore-checksum", "--ignore-size", "--update",

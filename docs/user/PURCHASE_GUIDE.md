@@ -115,7 +115,9 @@ Evidence is stored under `screenshots/<Order ID>/`:
 - `Budget_vs_Quoted_Detail_<Order ID>.xlsx`: approved versus quoted prices and verified bill references, plus a Cart Reconciliation tab recording fees, vendor total, Engage amount, and payee source.
 - `Budget_vs_Quoted_Detail_<Order ID>.csv`: merchandise comparison for spreadsheet review.
 
-The cart screenshot or saved quote and Excel report are uploaded only after the field and total checks pass. Review the form, complete any remaining required fields, sign, and submit in Engage. Paste the resulting Engage URL if it cannot be detected. The CLI writes cart and request links to every matching Ordering row and reports whether SharePoint synchronization succeeded.
+The evidence directory is local to the computer running the command. After generating the preview, the CLI asks **Upload this order's screenshots and reports to SharePoint? [Y/n]**. Enter or `y` copies this order's folder to `OPS-1 Operations/FY27 Finances/screenshots/<Order ID>/` and updates it after final cart and funding checks. Choose `n` to keep the evidence local for this run. The prompt also appears without `--fresh`. Look for **Screenshot evidence uploaded to SharePoint** to confirm success; upload failures preserve local files and print an error.
+
+The cart screenshot or saved quote and Excel report are attached to Engage only after the field and total checks pass. Review the form, complete any remaining required fields, sign, and submit in Engage. Paste the resulting Engage URL if it cannot be detected. The CLI writes cart and request links to every matching Ordering row and reports whether SharePoint synchronization succeeded.
 
 To regenerate an offline comparison without opening Engage, run `mrg-finance report --order <Order ID>`. Offline reports may use allocation fallbacks; they do not count as verified purchase quotes.
 

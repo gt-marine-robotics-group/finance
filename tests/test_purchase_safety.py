@@ -835,7 +835,8 @@ def test_column_aliases_do_not_take_values_from_other_known_fields(column, key):
 @pytest.mark.parametrize("changed_amount", [False, True])
 @pytest.mark.parametrize("replace_vendor", [False, True])
 @pytest.mark.parametrize("funding_kind", ["bill", "budget"])
-def test_purchase_upload_gate_uses_real_cart_amount(monkeypatch, tmp_path, capsys, changed_amount, replace_vendor, funding_kind):
+@pytest.mark.parametrize("upload_evidence", [False, True])
+def test_purchase_upload_gate_uses_real_cart_amount(monkeypatch, tmp_path, capsys, changed_amount, replace_vendor, funding_kind, upload_evidence):
     from mrg_finance import automation_purchase
     from mrg_finance.purchase_sources import CartReplacement
     replacement_url = "https://www.digikey.com/en/products/detail/example/part/123"
@@ -853,8 +854,8 @@ def test_purchase_upload_gate_uses_real_cart_amount(monkeypatch, tmp_path, capsy
     wb.close()
     items = order()
     reconcile_amazon_cart(items, snapshot())
-    folder = tmp_path / "evidence"
-    folder.mkdir()
+    folder = tmp_path / "screenshots" / "purchase-test"
+    folder.mkdir(parents=True)
     screenshot = folder / "cart.png"
     screenshot.write_bytes(b"fake cart screenshot")
     cart_driver = MagicMock()
@@ -907,9 +908,20 @@ def test_purchase_upload_gate_uses_real_cart_amount(monkeypatch, tmp_path, capsy
             amount.attributes["value"] = "24.99"
     monkeypatch.setattr(automation_purchase, "recheck_cart", recheck)
     monkeypatch.setattr(automation_purchase, "save_page_screenshot", lambda *a: "diagnostic.png")
-    monkeypatch.setattr("subprocess.run", lambda *a, **kw: MagicMock(returncode=0))
+    sync_copies = []
+    def sync_run(command, **kwargs):
+        if command[-1].endswith("/screenshots/purchase-test"):
+            assert Path(command[-2]).resolve() == folder.resolve()
+            assert Path(cart["screenshot"]).is_file()
+            report = openpyxl.load_workbook(folder / "Budget_vs_Quoted_Detail_purchase-test.xlsx")
+            sync_copies.append(dict(report["Cart Reconciliation"].values)["Quote status"])
+            report.close()
+        return MagicMock(returncode=0)
+    monkeypatch.setattr("subprocess.run", sync_run)
     answers = iter(["y", "n", replacement_url if replace_vendor else "", "", "test-only", "", "", "cancel" if changed_amount else "", ""])
     def answer(prompt=""):
+        if "Upload this order's screenshots" in prompt:
+            return "y" if upload_evidence else "n"
         if "GT username" in prompt:
             assert cart["total"] == money("17.00" if replace_vendor else "25.00")
             assert prepared_vendors == (["Amazon", "DigiKey"] if replace_vendor else ["Amazon"])
@@ -932,10 +944,12 @@ def test_purchase_upload_gate_uses_real_cart_amount(monkeypatch, tmp_path, capsy
             automation_purchase.main()
         assert "cancelled" in str(error.value.code)
         assert all(not f.get_attribute("value") for f in uploads)
+        assert sync_copies == (["Preliminary; funding references pending"] if upload_evidence else [])
     else:
         automation_purchase.main()
         assert amount.get_attribute("value") == ("17.00" if replace_vendor else "25.00")
         assert all(f.get_attribute("value") for f in uploads)
+        assert sync_copies == (["Preliminary; funding references pending", "Funding references resolved"] if upload_evidence else [])
         expected_total = "17.00" if replace_vendor else "25.00"
         assert fields["sga"].get_attribute("value") == f"${expected_total}, Line 4, {funding_kind.title()} 376582, B06"
         report = openpyxl.load_workbook(folder / "Budget_vs_Quoted_Detail_purchase-test.xlsx")

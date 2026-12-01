@@ -62,7 +62,8 @@ def test_empty_amazon_link_fails_clearly_without_launching_chrome(monkeypatch, t
     browser.assert_not_called()
 
 
-def test_purchase_command_accepts_linkless_flight_and_saves_preview_before_login(monkeypatch, tmp_path):
+@pytest.mark.parametrize("upload_answer,upload_fails", [("", False), ("y", True), ("n", False)])
+def test_purchase_command_accepts_linkless_flight_and_saves_preview_before_login(monkeypatch, tmp_path, upload_answer, upload_fails, capsys):
     from mrg_finance import automation_purchase
     monkeypatch.chdir(tmp_path)
     wb = openpyxl.Workbook()
@@ -82,14 +83,29 @@ def test_purchase_command_accepts_linkless_flight_and_saves_preview_before_login
     monkeypatch.setattr(automation_purchase.sys, "argv", ["automation_purchase", "--order", "flight-test", "--excel-path", str(path)])
     monkeypatch.setattr(automation_purchase, "USERNAME", "")
     monkeypatch.setattr(automation_purchase, "PASSWORD", "")
+    def upload(command, **kwargs):
+        folder = tmp_path / "screenshots/flight-test"
+        assert command[-2:] == [str(folder), "onedrive:OPS-1 Operations/FY27 Finances/screenshots/flight-test"]
+        assert (folder / "vendor_quote.pdf").is_file()
+        assert (folder / "vendor_quote.pdf.evidence.json").is_file()
+        assert (folder / "Budget_vs_Quoted_Detail_flight-test.xlsx").is_file()
+        return MagicMock(returncode=int(upload_fails), stderr="ERROR: test upload failure" if upload_fails else "")
+    remote = MagicMock(side_effect=upload)
+    monkeypatch.setattr("subprocess.run", remote)
     browser = MagicMock(side_effect=AssertionError("User stops before opening Engage"))
     monkeypatch.setattr(automation_purchase.webdriver, "Chrome", browser)
-    answers = iter(["y", str(source), "", "1250", "n"])
+    answers = iter(["y", str(source), "", "1250", upload_answer, "n"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     with pytest.raises(SystemExit) as error:
         automation_purchase.main()
     assert error.value.code == 0
     assert list(answers) == []
+    assert remote.call_count == int(upload_answer != "n")
+    assert (tmp_path / "screenshots/flight-test/vendor_quote.pdf").read_bytes() == source.read_bytes()
+    output = capsys.readouterr().out
+    expected = ("SharePoint evidence upload skipped" if upload_answer == "n" else
+                "Screenshot upload incomplete" if upload_fails else "Screenshot evidence uploaded to SharePoint: flight-test")
+    assert expected in output
     preview = openpyxl.load_workbook(tmp_path / "screenshots/flight-test/Budget_vs_Quoted_Detail_flight-test.xlsx")
     assert preview.active["F5"].value == 1000
     assert preview.active["I5"].value == 1250

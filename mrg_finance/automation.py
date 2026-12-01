@@ -390,6 +390,7 @@ def main():
     # Interactive Screenshot Audit & On-Demand Capture
     safe_bill = "".join(c if c.isalnum() or c in " -_" else "_" for c in BILL_NO)
     bill_shot_dir = os.path.join(SCREENSHOT_DIR, safe_bill)
+    print(f"\nBill evidence folder: {os.path.abspath(bill_shot_dir)}")
     bill_items_df = _df_temp[_df_temp["Bill Title"].astype(str).str.strip().str.lower() == BILL_NO.lower()]
 
     missing_items = []
@@ -481,15 +482,19 @@ def main():
                         c_driver = regular
                         navigate_for_evidence(c_driver, m_url)
                         capture_evidence(c_driver, shot_path, interactive=True, source_url=m_url)
-                    print(f"✅ Saved ({os.path.basename(shot_path)})")
+                    print(f"✅ Saved: {os.path.abspath(shot_path)}")
                 except Exception as err:
                     print(f"❌ Failed: {err}")
 
             c_driver.quit()
-            from automation_screenshots import sync_screenshots_to_sharepoint
-            sync_screenshots_to_sharepoint(bill_shot_dir)
         except Exception as chrome_err:
-            print(f"⚠️ Could not start Chrome for screenshots: {chrome_err}")
+            print(f"⚠️ Screenshot capture could not finish: {chrome_err}")
+
+    # Reused screenshots and attached quotes need uploading too. Keep this
+    # outside Chrome's lifetime so a failed browser close cannot skip the copy.
+    if os.path.isdir(bill_shot_dir):
+        from automation_screenshots import sync_screenshots_to_sharepoint
+        sync_screenshots_to_sharepoint(bill_shot_dir)
 
     require_bill_evidence([(str(row.get("Item Name", "")).strip(), str(row.get("Link", "")).strip())
                            for _, row in bill_items_df.iterrows()], BILL_NO)

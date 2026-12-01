@@ -123,6 +123,64 @@ def test_legacy_image_without_proof_is_not_bill_evidence(monkeypatch, tmp_path):
         automation.require_bill_evidence([("Part", URL)], "Test Bill")
 
 
+@pytest.mark.parametrize("mode", ["reused", "captured", "quote", "close_error"])
+def test_bill_uploads_selected_evidence_without_fresh_even_when_not_captured_or_close_fails(monkeypatch, tmp_path, capsys, mode):
+    path = tmp_path / "bill.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Bills"
+    ws.append(["Bill Title", "Bill No.", "Item Name", "Link", "Cost", "Quantity"])
+    ws.append(["Test Bill", "344042", "Part", "" if mode == "quote" else URL, 10, 1])
+    wb.save(path)
+    wb.close()
+    folder = tmp_path / "screenshots" / "Test Bill"
+    if mode == "reused":
+        capture_evidence(browser(), folder / "Part.png", source_url=URL)
+    quote = tmp_path / "quote.pdf"
+    quote.write_bytes(b"%PDF-1.4\nreviewed quote")
+    monkeypatch.setattr(automation, "SCREENSHOT_DIR", str(folder.parent))
+    monkeypatch.setattr(automation, "CSV_FILE", str(path))
+    monkeypatch.setattr(automation, "USERNAME", "test-only")
+    monkeypatch.setattr(automation, "PASSWORD", "test-only")
+    monkeypatch.setattr(automation, "BILL_NO", "")
+    monkeypatch.setattr(automation, "BILL_URL", "")
+    monkeypatch.setattr("sys.argv", ["bill-request", "--bill", "Test Bill", "--excel-path", str(path)])
+    def answer(prompt):
+        if "Re-capture" in prompt:
+            return "n"
+        if "Quote PDF/image file path" in prompt:
+            return str(quote)
+        return "y"
+    monkeypatch.setattr("builtins.input", answer)
+    monkeypatch.setattr(automation.time, "sleep", lambda *a: None)
+    driver = browser()
+    if mode == "close_error":
+        driver.quit.side_effect = RuntimeError("Chrome closed before quit")
+    chrome = MagicMock(return_value=driver)
+    monkeypatch.setattr(automation.webdriver, "Chrome", chrome)
+    monkeypatch.setattr("selenium.webdriver.chrome.service.Service", MagicMock())
+    import price_scraper, automation_screenshots as direct_screenshots
+    monkeypatch.setattr(price_scraper, "dismiss_popups_and_interstitials", lambda d: None)
+    upload = MagicMock()
+    monkeypatch.setattr(direct_screenshots, "sync_screenshots_to_sharepoint", upload)
+    original_gate = automation.require_bill_evidence
+    class BeforeEngage(Exception):
+        pass
+    def stop_after_evidence(items, title):
+        original_gate(items, title)
+        upload.assert_called_once_with(str(folder))
+        assert automation._verified_screenshot("Part", title, "" if mode == "quote" else URL)
+        raise BeforeEngage
+    monkeypatch.setattr(automation, "require_bill_evidence", stop_after_evidence)
+    with pytest.raises(BeforeEngage):
+        automation.main()
+    assert chrome.call_count == int(mode in ("captured", "close_error"))
+    output = capsys.readouterr().out
+    assert f"Bill evidence folder: {folder}" in output
+    if mode in ("captured", "close_error"):
+        assert f"Saved: {folder / 'Part.png'}" in output
+
+
 @pytest.mark.parametrize("numbers", [[""], ["344042", ""], ["344042", "344043"],
                                     ["https://example.com/edit/344042"], [0], ["344042.5"]])
 def test_bill_missing_or_conflicting_draft_ids_stop_before_credentials_or_chrome(monkeypatch, tmp_path, numbers):
